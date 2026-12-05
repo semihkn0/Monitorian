@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -49,9 +49,19 @@ internal class DdcMonitorItem : MonitorItem
 
 		if ((result.Status is AccessStatus.Succeeded) && (minimum < maximum) && (minimum <= current) && (current <= maximum))
 		{
-			this.Brightness = (int)Math.Round((double)(current - minimum) / (maximum - minimum) * 100D, MidpointRounding.AwayFromZero);
 			this._minimumBrightness = minimum;
 			this._maximumBrightness = maximum;
+
+			// Some monitors (e.g. Samsung Odyssey G40B) accept brightness changes but always report
+			// a wrong current value. Prefer the last value this app set, if any.
+			this.Brightness = BrightnessCache.TryGet(DeviceInstanceId, out int cached)
+				? cached
+				: (int)Math.Round((double)(current - minimum) / (maximum - minimum) * 100D, MidpointRounding.AwayFromZero);
+		}
+		else if (BrightnessCache.TryGet(DeviceInstanceId, out int cached))
+		{
+			this.Brightness = cached;
+			return AccessResult.Succeeded;
 		}
 		else
 		{
@@ -71,6 +81,7 @@ internal class DdcMonitorItem : MonitorItem
 		if (result.Status is AccessStatus.Succeeded)
 		{
 			this.Brightness = brightness;
+			BrightnessCache.Set(DeviceInstanceId, brightness);
 		}
 		return result;
 	}
@@ -185,5 +196,71 @@ internal class SafePhysicalMonitorHandle : SafeHandle
 	protected override bool ReleaseHandle()
 	{
 		return MonitorConfiguration.DestroyPhysicalMonitor(handle);
+	}
+}
+
+/// <summary>
+/// Remembers the last brightness this app set for each DDC/CI monitor (persisted to disk),
+/// for monitors that do not report their current brightness correctly.
+/// </summary>
+internal static class BrightnessCache
+{
+	private static readonly object _lock = new();
+	private static System.Collections.Generic.Dictionary<string, int> _values;
+
+	private static string FilePath => System.IO.Path.Combine(AppDataService.FolderPath, "brightness_cache.txt");
+
+	public static bool TryGet(string deviceInstanceId, out int brightness)
+	{
+		lock (_lock)
+		{
+			Load();
+			return _values.TryGetValue(deviceInstanceId, out brightness);
+		}
+	}
+
+	public static void Set(string deviceInstanceId, int brightness)
+	{
+		lock (_lock)
+		{
+			Load();
+			if (_values.TryGetValue(deviceInstanceId, out int existing) && (existing == brightness))
+				return;
+
+			_values[deviceInstanceId] = brightness;
+			try
+			{
+				AppDataService.EnsureFolderPath();
+				System.IO.File.WriteAllLines(FilePath, _values.Select(x => $"{x.Key}\t{x.Value}"));
+			}
+			catch
+			{
+				// Not critical; the value stays in memory.
+			}
+		}
+	}
+
+	private static void Load()
+	{
+		if (_values is not null)
+			return;
+
+		_values = new System.Collections.Generic.Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+		try
+		{
+			if (!System.IO.File.Exists(FilePath))
+				return;
+
+			foreach (var line in System.IO.File.ReadAllLines(FilePath))
+			{
+				var parts = line.Split('\t');
+				if ((parts.Length == 2) && int.TryParse(parts[1], out int value) && (value is >= 0 and <= 100))
+					_values[parts[0]] = value;
+			}
+		}
+		catch
+		{
+			// Ignore a broken cache file.
+		}
 	}
 }
