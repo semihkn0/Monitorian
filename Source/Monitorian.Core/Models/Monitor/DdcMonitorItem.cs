@@ -45,29 +45,13 @@ internal class DdcMonitorItem : MonitorItem
 
 	public override AccessResult UpdateBrightness(int value = -1)
 	{
-		var (result, minimum, current, maximum) = MonitorConfiguration.GetBrightness(_handle, _capability.IsHighLevelBrightnessSupported);
-
-		if ((result.Status is AccessStatus.Succeeded) && (minimum < maximum) && (minimum <= current) && (current <= maximum))
-		{
-			this._minimumBrightness = minimum;
-			this._maximumBrightness = maximum;
-
-			// Some monitors (e.g. Samsung Odyssey G40B) accept brightness changes but always report
-			// a wrong current value. Prefer the last value this app set, if any.
-			this.Brightness = BrightnessCache.TryGet(DeviceInstanceId, out int cached)
-				? cached
-				: (int)Math.Round((double)(current - minimum) / (maximum - minimum) * 100D, MidpointRounding.AwayFromZero);
-		}
-		else if (BrightnessCache.TryGet(DeviceInstanceId, out int cached))
+		// This monitor (Samsung Odyssey G40B) does not report its current brightness reliably,
+		// so do not read it from the monitor. Show the last value this app set instead.
+		if (BrightnessCache.TryGet(DeviceInstanceId, out int cached))
 		{
 			this.Brightness = cached;
-			return AccessResult.Succeeded;
 		}
-		else
-		{
-			this.Brightness = -1; // Default
-		}
-		return result;
+		return AccessResult.Succeeded;
 	}
 
 	public override AccessResult SetBrightness(int brightness)
