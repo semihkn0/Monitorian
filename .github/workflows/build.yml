@@ -1,0 +1,21 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build Monitorian
+        run: msbuild Source/Monitorian/Monitorian.csproj -restore -p:Configuration=Release -p:Platform=AnyCPU
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Monitorian-custom
+          path: Source/Monitorian/bin/Release/
